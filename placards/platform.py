@@ -10,10 +10,13 @@ import subprocess
 VNC_TIMEOUT = 30
 PORT_PATTERN = re.compile(b'PORT=(\\d+)')
 REBOOT = 'shutdown -r now'
+# NOTE: DPMS must be enabled to force the display off. Timeouts stay at 0
+# (see STARTUP), so it never blanks on its own; touch input wakes it.
 DISPLAY_COMMANDS = {
-    'on': 'xset dpms force on',
-    'off': 'xset dpms force off',
+    'on': ('xset dpms force on', 'xset s reset'),
+    'off': ('xset +dpms', 'xset dpms force off'),
 }
+MONITOR_PATTERN = re.compile(r'Monitor is (\w+)')
 ORIENTATIONS = ('normal', 'left', 'right', 'inverted')
 PRIMARY_PATTERN = re.compile(r'^(\S+) connected primary', re.M)
 CONNECTED_PATTERN = re.compile(r'^(\S+) connected', re.M)
@@ -121,11 +124,25 @@ def check_output(command):
 
 def set_display(state):
     "Turn the display on or off using DPMS."
-    command = DISPLAY_COMMANDS.get(state)
-    if command is None:
+    commands = DISPLAY_COMMANDS.get(state)
+    if commands is None:
         raise ValueError(f'Invalid display state: {state}')
 
-    check_output(command)
+    for command in commands:
+        check_output(command)
+
+
+def parse_display(xset):
+    "Return the display state ('on', 'off', ...) from xset q."
+    m = MONITOR_PATTERN.search(xset)
+    if m is None:
+        raise ValueError('Could not read display state')
+
+    return m[1].lower()
+
+
+def get_display():
+    return parse_display(check_output('xset q'))
 
 
 def parse_output(xrandr):

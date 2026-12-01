@@ -19,7 +19,7 @@ from placards import config
 from placards.errors import ConfigError
 from placards.platform import (
     get_addr, run_command, run_x11vnc, file_path, dir_path, bin_path,
-    get_hostname, reboot, set_display, set_orientation,
+    get_hostname, reboot, get_display, set_display, set_orientation,
 )
 
 
@@ -154,8 +154,12 @@ def _info(message):
 
 
 def _display(message):
-    set_display(message.get('state'))
-    return message['state']
+    state = message.get('state')
+    if state is None:
+        return get_display()
+
+    set_display(state)
+    return state
 
 
 def _orientation(message):

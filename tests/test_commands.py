@@ -10,7 +10,7 @@ os.environ['PLACARDS_CONFIG_PATH'] = pathjoin(dirname(__file__), 'config.ini')
 from placards import config  # noqa: E402
 from placards.__main__ import message_handler, load_startup  # noqa: E402
 from placards.platform import (  # noqa: E402
-    parse_output, parse_touch_devices,
+    parse_display, parse_output, parse_touch_devices,
 )
 
 
@@ -47,6 +47,10 @@ class ParseTestCase(TestCase):
         with self.assertRaises(ValueError):
             parse_output('HDMI-1 disconnected\n')
 
+    def test_display(self):
+        xset = 'DPMS (Energy Star):\n  DPMS is Enabled\n  Monitor is Off\n'
+        self.assertEqual(parse_display(xset), 'off')
+
     def test_touch_devices(self):
         self.assertEqual(parse_touch_devices(XINPUT), ['9'])
 
@@ -62,6 +66,15 @@ class HandlerTestCase(TestCase):
     def test_unknown(self):
         r = message_handler({'command': 'bogus'})
         self.assertEqual(r['error'], 'Unknown command: bogus')
+
+    @patch('placards.__main__.get_display', return_value='on')
+    def test_display_query(self, get_display):
+        r = message_handler({'command': 'display'})
+        self.assertEqual(r, {'result': 'on', 'error': None})
+
+    def test_invalid_display(self):
+        r = message_handler({'command': 'display', 'state': 'dim'})
+        self.assertEqual(r['error'], 'Invalid display state: dim')
 
     def test_invalid_orientation(self):
         r = message_handler({'command': 'orientation', 'state': 'up'})
