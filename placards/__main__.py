@@ -7,7 +7,7 @@ import asyncio
 import argparse
 import signal
 
-from os.path import dirname, join as pathjoin
+from os.path import dirname, expanduser, join as pathjoin
 
 import aiohttp
 from aiohttp.client_exceptions import ClientError
@@ -19,7 +19,7 @@ from placards import config
 from placards.errors import ConfigError
 from placards.platform import (
     get_addr, run_command, run_x11vnc, file_path, dir_path, bin_path,
-    get_hostname, reboot,
+    get_hostname, reboot, set_display, set_orientation,
 )
 
 
@@ -33,8 +33,14 @@ STARTUP = [
     'xset s noblank',
     'xset s off',
     'xset -dpms',
+    # The display command re-enables DPMS ("force off" does that), so
+    # zero the timeouts to keep the screen from blanking on its own.
+    'xset dpms 0 0 0',
 ]
 PREFERENCES_PATH = 'Default/Preferences'
+DEFAULT_STARTUP_PATH = '~/.placards/startup.json'
+# NOTE: Commands the server may ask us to replay at boot.
+STARTUP_COMMANDS = ('orientation',)
 LOADING_HTML = pathjoin(dirname(__file__), 'html/index.html')
 
 
@@ -128,42 +134,109 @@ def setup(profile_dir):
     )
 
 
+def _reboot(message):
+    reboot()
+    return True
+
+
+def _vnc(message):
+    port = run_x11vnc()
+    return {'host': get_addr(), 'port': port}
+
+
+def _info(message):
+    return {
+        'hostname': get_hostname(),
+        'addr': get_addr(),
+        'version': __version__,
+        'type': 'Linux',
+    }
+
+
+def _display(message):
+    set_display(message.get('state'))
+    return message['state']
+
+
+def _orientation(message):
+    set_orientation(message.get('state'))
+    return message['state']
+
+
+def startup_path():
+    return expanduser(config.get('STARTUP_PATH', DEFAULT_STARTUP_PATH))
+
+
+def load_startup():
+    "Load the startup commands saved from the server."
+    try:
+        with open(startup_path(), 'r') as f:
+            return json.load(f)
+
+    except FileNotFoundError:
+        return []
+
+    except ValueError:
+        LOGGER.exception('Invalid startup file: %s', startup_path())
+        return []
+
+
+def save_startup(commands):
+    path = startup_path()
+    os.makedirs(dirname(path), exist_ok=True)
+    with open(f'{path}.tmp', 'w') as f:
+        json.dump(commands, f)
+    os.replace(f'{path}.tmp', path)
+
+
+def _run_startup_command(message):
+    if message.get('command') not in STARTUP_COMMANDS:
+        error = f'Not a startup command: {message.get("command")}'
+        return {'result': None, 'error': error}
+
+    return message_handler(message)
+
+
+def run_startup(commands):
+    "Run startup commands, return their results."
+    return [_run_startup_command(message) for message in commands]
+
+
+def _startup(message):
+    commands = message.get('commands', [])
+    if commands == load_startup():
+        return False
+
+    save_startup(commands)
+    return run_startup(commands)
+
+
+HANDLERS = {
+    'reboot': _reboot,
+    'vnc': _vnc,
+    'info': _info,
+    'display': _display,
+    'orientation': _orientation,
+    'startup': _startup,
+}
+
+
 def message_handler(message):
-    LOGGER.info('Received placards command: %s', message['command'])
+    command = message.get('command')
+    LOGGER.info('Received placards command: %s', command)
 
-    if message['command'] == 'reboot':
-        try:
-            reboot()
+    handler = HANDLERS.get(command)
+    if handler is None:
+        return {'result': None, 'error': f'Unknown command: {command}'}
 
-        except Exception as e:
-            LOGGER.exception('Failed to reboot')
-            return {'result': None, 'error': str(e)}
+    try:
+        result = handler(message)
 
-        return {'result': True, 'error': None}
+    except Exception as e:
+        LOGGER.exception('Command %s failed', command)
+        return {'result': None, 'error': str(e)}
 
-    elif message['command'] == 'vnc':
-        try:
-            port = run_x11vnc()
-
-        except Exception as e:
-            LOGGER.exception('Failure starting x11vnc')
-            return {'result': None, 'error': str(e)}
-
-        return {
-            'result': {'host': get_addr(), 'port': port},
-            'error': None,
-        }
-
-    elif message['command'] == 'info':
-        return {
-            'result': {
-                'hostname': get_hostname(),
-                'addr': get_addr(),
-                'version': __version__,
-                'type': 'Linux',
-            },
-            'error': None,
-        }
+    return {'result': result, 'error': None}
 
 
 class EnvDefault(argparse.Action):
@@ -209,6 +282,10 @@ async def main():
         return
 
     setup(profile_dir)
+
+    # NOTE: Apply server settings (orientation etc.) before Chrome opens.
+    for result in run_startup(load_startup()):
+        LOGGER.info('Startup command result: %s', result)
 
     browser, page = await chrome(chrome_bin, profile_dir, debug)
     page.setDefaultNavigationTimeout(0)
