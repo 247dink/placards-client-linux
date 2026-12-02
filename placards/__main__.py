@@ -159,6 +159,11 @@ def _display(message):
         return get_display()
 
     set_display(state)
+    if state == 'on':
+        # NOTE: The touchscreen may reconnect when the panel wakes, which
+        # drops its mapping; re-apply orientation and friends.
+        apply_startup()
+
     return state
 
 
@@ -171,11 +176,19 @@ def startup_path():
     return expanduser(config.get('STARTUP_PATH', DEFAULT_STARTUP_PATH))
 
 
+def valid_commands(commands):
+    "Startup commands must be a list of command objects."
+    if not isinstance(commands, list):
+        return False
+
+    return all(isinstance(c, dict) for c in commands)
+
+
 def load_startup():
     "Load the startup commands saved from the server."
     try:
         with open(startup_path(), 'r') as f:
-            return json.load(f)
+            commands = json.load(f)
 
     except FileNotFoundError:
         return []
@@ -183,6 +196,12 @@ def load_startup():
     except ValueError:
         LOGGER.exception('Invalid startup file: %s', startup_path())
         return []
+
+    if not valid_commands(commands):
+        LOGGER.error('Ignoring invalid startup file: %s', startup_path())
+        return []
+
+    return commands
 
 
 def save_startup(commands):
@@ -194,6 +213,9 @@ def save_startup(commands):
 
 
 def _run_startup_command(message):
+    if not isinstance(message, dict):
+        return {'result': None, 'error': 'Not a command object'}
+
     if message.get('command') not in STARTUP_COMMANDS:
         error = f'Not a startup command: {message.get("command")}'
         return {'result': None, 'error': error}
@@ -206,8 +228,24 @@ def run_startup(commands):
     return [_run_startup_command(message) for message in commands]
 
 
+def apply_startup():
+    "Run the saved startup commands; never raises (boot must go on)."
+    try:
+        results = run_startup(load_startup())
+
+    except Exception:
+        LOGGER.exception('Startup commands failed')
+        return
+
+    for result in results:
+        LOGGER.info('Startup command result: %s', result)
+
+
 def _startup(message):
     commands = message.get('commands', [])
+    if not valid_commands(commands):
+        raise ValueError('commands must be a list of command objects')
+
     if commands == load_startup():
         return False
 
@@ -288,8 +326,7 @@ async def main():
     setup(profile_dir)
 
     # NOTE: Apply server settings (orientation etc.) before Chrome opens.
-    for result in run_startup(load_startup()):
-        LOGGER.info('Startup command result: %s', result)
+    apply_startup()
 
     browser, page = await chrome(chrome_bin, profile_dir, debug)
     page.setDefaultNavigationTimeout(0)

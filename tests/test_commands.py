@@ -8,7 +8,9 @@ from unittest.mock import patch
 os.environ['PLACARDS_CONFIG_PATH'] = pathjoin(dirname(__file__), 'config.ini')
 
 from placards import config  # noqa: E402
-from placards.__main__ import message_handler, load_startup  # noqa: E402
+from placards.__main__ import (  # noqa: E402
+    apply_startup, load_startup, message_handler, startup_path,
+)
 from placards.platform import (  # noqa: E402
     parse_display, parse_output, parse_touch_devices,
 )
@@ -100,3 +102,43 @@ class HandlerTestCase(TestCase):
         self.assertEqual(
             r['result'][0]['error'], 'Not a startup command: reboot')
         reboot.assert_not_called()
+
+
+class StartupValidationTestCase(TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        config.set('STARTUP_PATH', pathjoin(self.tmp.name, 'startup.json'))
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def write(self, text):
+        with open(startup_path(), 'w') as f:
+            f.write(text)
+
+    def test_refuses_bad_payloads(self):
+        for commands in (None, {'command': 'orientation'}, ['orientation']):
+            r = message_handler({'command': 'startup', 'commands': commands})
+            self.assertIsNotNone(r['error'])
+
+        self.assertEqual(load_startup(), [])
+
+    def test_ignores_bad_files(self):
+        for text in ('null', '{"a": 1}', '["orientation"]', 'not json'):
+            self.write(text)
+            self.assertEqual(load_startup(), [])
+
+    @patch('placards.__main__.set_orientation', side_effect=RuntimeError)
+    def test_boot_survives_failures(self, set_orientation):
+        self.write('[{"command": "orientation", "state": "left"}]')
+        apply_startup()
+        set_orientation.assert_called_once_with('left')
+
+    @patch('placards.__main__.set_orientation')
+    @patch('placards.__main__.set_display')
+    def test_display_on_reapplies(self, set_display, set_orientation):
+        self.write('[{"command": "orientation", "state": "left"}]')
+        message_handler({'command': 'display', 'state': 'on'})
+        set_orientation.assert_called_once_with('left')
+        message_handler({'command': 'display', 'state': 'off'})
+        set_orientation.assert_called_once()
