@@ -29,6 +29,10 @@ if ! which unclutter; then
     sudo apt install -y unclutter
 fi
 
+if ! which xinput; then
+    sudo apt install -y xinput
+fi
+
 cat > "${CONFIG_PATH}" << EOF
 [placards]
 server_url=https://fishers.facman.site/placards/

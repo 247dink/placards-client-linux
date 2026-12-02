@@ -14,7 +14,7 @@ permissions:
 
 jobs:
   test:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
 
     steps:
       - name: Check out
@@ -23,11 +23,17 @@ jobs:
           fetch-depth: 0
 
       - uses: actions/setup-python@v5
+        id: python
         with:
-          python-version: '3.10.12'
+          python-version: '3.10'
 
       - name: Install pipenv
         run: sudo apt install -y pipenv
+
+      # NOTE: Pipfile pins Python 3.10.12 exactly; use the runner's 3.10
+      # until dependencies are updated.
+      - name: Use setup-python for pipenv
+        run: echo "PIPENV_PYTHON=${{ steps.python.outputs.python-path }}" >> "$GITHUB_ENV"
 
       - name: Lint
         run: make lint
@@ -36,7 +42,7 @@ jobs:
         run: make test
 
   release:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     needs:
       - test
     if: github.event.pull_request.merged == true
@@ -48,8 +54,9 @@ jobs:
           fetch-depth: 0
 
       - uses: actions/setup-python@v5
+        id: python
         with:
-          python-version: '3.10.12'
+          python-version: '3.10'
 
       - name: Set up git
         run: |
@@ -58,6 +65,11 @@ jobs:
 
       - name: Install pipenv
         run: sudo apt install -y pipenv
+
+      # NOTE: Pipfile pins Python 3.10.12 exactly; use the runner's 3.10
+      # until dependencies are updated.
+      - name: Use setup-python for pipenv
+        run: echo "PIPENV_PYTHON=${{ steps.python.outputs.python-path }}" >> "$GITHUB_ENV"
 
       - name: Increment version
         run: make bump
