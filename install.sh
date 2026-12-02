@@ -1,9 +1,17 @@
 #!/bin/sh -x
 
 BRANCH="${BRANCH:-master}"
+# NOTE: Set IGNORE_CERTIFICATE_ERRORS=true only for a server with a
+# self-signed certificate.
+IGNORE_CERTIFICATE_ERRORS="${IGNORE_CERTIFICATE_ERRORS:-false}"
 EXEC_NAMES="chrome google-chrome chromium chromium-browser"
 CONFIG_PATH="${CONFIG_PATH:-${HOME}/.placards/config.ini}"
 CHROME_PROFILE_DIR="${CHROME_PROFILE_DIR:-${HOME}/.placards/profile/}"
+
+if [ -z "${SERVER_URL}" ]; then
+    echo "Set SERVER_URL, e.g. https://signage.example.com/placards/"
+    exit 1
+fi
 
 mkdir -p "${CHROME_PROFILE_DIR}"
 chown -R ${USER} "${CHROME_PROFILE_DIR}"
@@ -35,10 +43,10 @@ fi
 
 cat > "${CONFIG_PATH}" << EOF
 [placards]
-server_url=https://fishers.facman.site/placards/
+server_url=${SERVER_URL}
 profile_dir=${CHROME_PROFILE_DIR}
 chrome_bin_path=${CHROME_BIN_PATH}
-ignore_certificate_errors=true
+ignore_certificate_errors=${IGNORE_CERTIFICATE_ERRORS}
 EOF
 
 cat > "${HOME}/.config/autostart/placards.desktop" << EOF
