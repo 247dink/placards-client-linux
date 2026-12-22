@@ -12,7 +12,7 @@ from os.path import dirname, expanduser, join as pathjoin
 import aiohttp
 from aiohttp.client_exceptions import ClientError
 from pyppeteer import launch
-from pyppeteer.errors import PageError
+from pyppeteer.errors import PageError, BrowserError
 
 from placards.__version__ import __version__
 from placards import config
@@ -42,6 +42,11 @@ DEFAULT_STARTUP_PATH = '~/.placards/startup.json'
 # NOTE: Commands the server may ask us to replay at boot.
 STARTUP_COMMANDS = ('orientation',)
 LOADING_HTML = pathjoin(dirname(__file__), 'html/index.html')
+# NOTE: pyppeteer waits a fixed 30 s for Chrome's debug port; on a slow
+# (cold) boot Chrome can take longer, and the client would exit leaving
+# Chrome on a blank page. Retry, killing the leftover Chrome first.
+CHROME_LAUNCH_TRIES = 5
+CHROME_RETRY_DELAY = 5
 
 
 def getLogLevelNames():
@@ -55,7 +60,41 @@ def getLogLevelNames():
     ]
 
 
+def kill_chrome(profile_dir):
+    "Kill any Chrome left running on our profile (a failed launch)."
+    flag = f'--user-data-dir={profile_dir}'.encode()
+    for pid in os.listdir('/proc'):
+        if not pid.isdigit():
+            continue
+        try:
+            with open(f'/proc/{pid}/cmdline', 'rb') as f:
+                args = f.read().split(b'\0')
+        except OSError:
+            continue
+        if flag in args:
+            try:
+                os.kill(int(pid), signal.SIGKILL)
+            except OSError:
+                pass
+
+
 async def chrome(chrome_bin, profile_dir, debug=False):
+    "Launch Chrome, retrying when it is too slow to start."
+    for attempt in range(1, CHROME_LAUNCH_TRIES + 1):
+        try:
+            return await _chrome(chrome_bin, profile_dir, debug)
+
+        except BrowserError as e:
+            if attempt == CHROME_LAUNCH_TRIES:
+                raise
+            LOGGER.warning(
+                'Chrome launch failed (%s), retry %i of %i',
+                str(e).strip(), attempt, CHROME_LAUNCH_TRIES - 1)
+            kill_chrome(profile_dir)
+            await asyncio.sleep(CHROME_RETRY_DELAY)
+
+
+async def _chrome(chrome_bin, profile_dir, debug=False):
     "Launch Chrome browser and navigate to placards server."
     args = [
         '--start-maximized',
